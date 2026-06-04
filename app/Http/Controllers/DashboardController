@@ -1,0 +1,111 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use App\Models\Siswa;
+use App\Models\Pelanggaran;
+use App\Models\Prestasi;
+use App\Models\Guru;
+use App\Models\Kelas;
+use Illuminate\Support\Facades\DB;
+
+class DashboardController extends Controller
+{
+    public function index()
+    {
+        $totalSiswa = Siswa::count();
+        $totalPelanggaran = Pelanggaran::count();
+        $totalPrestasi = Prestasi::count();
+        $totalGuru = Guru::count();
+        
+        // Data untuk chart per bulan
+        $bulanLabels = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+        $pelanggaranData = [];
+        $prestasiData = [];
+        
+        for ($i = 1; $i <= 12; $i++) {
+            $pelanggaranData[] = Pelanggaran::whereMonth('tanggal', $i)->count();
+            $prestasiData[] = Prestasi::whereMonth('tanggal', $i)->count();
+        }
+        
+        // Ranking siswa berdasarkan total point
+        $rankingSiswa = Siswa::with('kelas')
+            ->select('siswa.*', DB::raw('(COALESCE((SELECT SUM(point) FROM prestasi WHERE prestasi.siswa_id = siswa.id), 0) - COALESCE((SELECT SUM(point) FROM pelanggaran WHERE pelanggaran.siswa_id = siswa.id), 0)) as total_point'))
+            ->orderBy('total_point', 'desc')
+            ->limit(10)
+            ->get();
+        
+        return view('dashboard.index', compact(
+            'totalSiswa', 'totalPelanggaran', 'totalPrestasi', 'totalGuru',
+            'bulanLabels', 'pelanggaranData', 'prestasiData', 'rankingSiswa'
+        ));
+    }
+    
+    public function admin()
+    {
+        $totalSiswa = Siswa::count();
+        $totalPelanggaran = Pelanggaran::count();
+        $totalPrestasi = Prestasi::count();
+        $totalGuru = Guru::count();
+        
+        // Data per kelas
+        $kelas = Kelas::all();
+        $kelasLabels = $kelas->pluck('nama_kelas')->toArray();
+        $pelanggaranPerKelas = [];
+        $prestasiPerKelas = [];
+        
+        foreach ($kelas as $k) {
+            $pelanggaranPerKelas[] = Pelanggaran::whereHas('siswa', function($query) use ($k) {
+                $query->where('kelas_id', $k->id);
+            })->count();
+            
+            $prestasiPerKelas[] = Prestasi::whereHas('siswa', function($query) use ($k) {
+                $query->where('kelas_id', $k->id);
+            })->count();
+        }
+        
+        return view('dashboard.admin', compact(
+            'totalSiswa', 'totalPelanggaran', 'totalPrestasi', 'totalGuru',
+            'kelasLabels', 'pelanggaranPerKelas', 'prestasiPerKelas'
+        ));
+    }
+    
+    public function guru()
+    {
+        $pelanggaranHariIni = Pelanggaran::whereDate('tanggal', today())->count();
+        $prestasiHariIni = Prestasi::whereDate('tanggal', today())->count();
+        
+        $topPelanggaran = Siswa::with('kelas')
+            ->select('siswa.*', DB::raw('(SELECT COUNT(*) FROM pelanggaran WHERE pelanggaran.siswa_id = siswa.id) as total_pelanggaran'))
+            ->orderBy('total_pelanggaran', 'desc')
+            ->limit(10)
+            ->get();
+        
+        return view('dashboard.guru', compact('pelanggaranHariIni', 'prestasiHariIni', 'topPelanggaran'));
+    }
+    
+    public function bk()
+    {
+        // Similar to admin but with BK specific data
+        return view('dashboard.bk');
+    }
+    
+    public function siswa()
+    {
+        $user = auth()->user();
+        $siswa = Siswa::where('user_id', $user->id)->first();
+        
+        $pelanggaran = Pelanggaran::where('siswa_id', $siswa->id)
+            ->orderBy('tanggal', 'desc')
+            ->get();
+        
+        $prestasi = Prestasi::where('siswa_id', $siswa->id)
+            ->orderBy('tanggal', 'desc')
+            ->get();
+        
+        $totalPoint = ($prestasi->sum('point') - $pelanggaran->sum('point'));
+        
+        return view('dashboard.siswa', compact('siswa', 'pelanggaran', 'prestasi', 'totalPoint'));
+    }
+}
